@@ -1,6 +1,8 @@
 blueprint:
   name: Hue Dimmer Multi-Scene Controller
   description: >
+    Version: 1.1.0
+
     Control scenes and light brightness with a Philips Hue Dimmer Switch
     connected through Zigbee2MQTT.
 
@@ -9,10 +11,18 @@ blueprint:
     - Double press activates Scene 2.
     - Triple press activates Scene 3.
 
-    UP and DOWN adjust brightness.
+    UP button:
+    - Press increases brightness once.
+    - Hold continuously increases brightness.
+
+    DOWN button:
+    - Press decreases brightness once.
+    - Hold continuously decreases brightness.
+
     OFF activates the selected Off Scene.
   domain: automation
   author: Marcin Ryzko
+  source_url: https://github.com/hoxim/ha-blueprints/blob/main/automations/zigbee2mqtt/hue-switch-dimmer.yaml
 
   input:
     hue_switch:
@@ -26,7 +36,8 @@ blueprint:
     target_light:
       name: Light target
       description: >
-        Select the light, light group, or area controlled by the UP and DOWN buttons.
+        Select one or more lights, a light group, or an area controlled
+        by the UP and DOWN buttons.
       selector:
         target:
           entity:
@@ -62,7 +73,9 @@ blueprint:
 
     brightness_step:
       name: Brightness step
-      description: Percentage used by the UP and DOWN buttons.
+      description: >
+        Brightness percentage applied for each UP, DOWN, UP HOLD,
+        or DOWN HOLD event.
       default: 10
       selector:
         number:
@@ -111,7 +124,21 @@ triggers:
     domain: mqtt
     device_id: !input hue_switch
     type: action
+    subtype: up_hold
+    id: brighter
+
+  - trigger: device
+    domain: mqtt
+    device_id: !input hue_switch
+    type: action
     subtype: down_press
+    id: darker
+
+  - trigger: device
+    domain: mqtt
+    device_id: !input hue_switch
+    type: action
+    subtype: down_hold
     id: darker
 
 conditions: []
