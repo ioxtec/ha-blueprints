@@ -1,0 +1,197 @@
+blueprint:
+  name: Hue Dimmer Multi-Scene Controller
+  description: >
+    Control scenes and light brightness with a Philips Hue Dimmer Switch
+    connected through Zigbee2MQTT.
+
+    ON button:
+    - Single press activates Scene 1.
+    - Double press activates Scene 2.
+    - Triple press activates Scene 3.
+
+    UP and DOWN adjust brightness.
+    OFF activates the selected Off Scene.
+  domain: automation
+  author: Marcin Ryzko
+
+  input:
+    hue_switch:
+      name: Hue Dimmer Switch
+      description: >
+        Select the Philips Hue Dimmer Switch connected through Zigbee2MQTT.
+      selector:
+        device:
+          integration: mqtt
+
+    target_light:
+      name: Light target
+      description: >
+        Select the light, light group, or area controlled by the UP and DOWN buttons.
+      selector:
+        target:
+          entity:
+            domain: light
+
+    scene_1:
+      name: Scene 1
+      description: Scene activated after a single ON press.
+      selector:
+        entity:
+          domain: scene
+
+    scene_2:
+      name: Scene 2
+      description: Scene activated after a double ON press.
+      selector:
+        entity:
+          domain: scene
+
+    scene_3:
+      name: Scene 3
+      description: Scene activated after a triple ON press.
+      selector:
+        entity:
+          domain: scene
+
+    off_scene:
+      name: Off Scene
+      description: Scene activated after pressing the OFF button.
+      selector:
+        entity:
+          domain: scene
+
+    brightness_step:
+      name: Brightness step
+      description: Percentage used by the UP and DOWN buttons.
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 50
+          step: 1
+          unit_of_measurement: "%"
+
+    multi_click_timeout:
+      name: Multi-click timeout
+      description: Maximum time between consecutive ON presses.
+      default: 450
+      selector:
+        number:
+          min: 200
+          max: 1000
+          step: 50
+          unit_of_measurement: ms
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: device
+    domain: mqtt
+    device_id: !input hue_switch
+    type: action
+    subtype: on_press
+    id: on_press
+
+  - trigger: device
+    domain: mqtt
+    device_id: !input hue_switch
+    type: action
+    subtype: off_press
+    id: off_press
+
+  - trigger: device
+    domain: mqtt
+    device_id: !input hue_switch
+    type: action
+    subtype: up_press
+    id: brighter
+
+  - trigger: device
+    domain: mqtt
+    device_id: !input hue_switch
+    type: action
+    subtype: down_press
+    id: darker
+
+conditions: []
+
+actions:
+  - variables:
+      scene_1_entity: !input scene_1
+      scene_2_entity: !input scene_2
+      scene_3_entity: !input scene_3
+      off_scene_entity: !input off_scene
+      brightness_step_value: !input brightness_step
+      multi_click_timeout_value: !input multi_click_timeout
+
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: on_press
+        sequence:
+          - wait_for_trigger:
+              - trigger: device
+                domain: mqtt
+                device_id: !input hue_switch
+                type: action
+                subtype: on_press
+            timeout:
+              milliseconds: "{{ multi_click_timeout_value | int }}"
+            continue_on_timeout: true
+
+          - if:
+              - condition: template
+                value_template: "{{ not wait.completed }}"
+            then:
+              - action: scene.turn_on
+                target:
+                  entity_id: "{{ scene_1_entity }}"
+            else:
+              - wait_for_trigger:
+                  - trigger: device
+                    domain: mqtt
+                    device_id: !input hue_switch
+                    type: action
+                    subtype: on_press
+                timeout:
+                  milliseconds: "{{ multi_click_timeout_value | int }}"
+                continue_on_timeout: true
+
+              - if:
+                  - condition: template
+                    value_template: "{{ not wait.completed }}"
+                then:
+                  - action: scene.turn_on
+                    target:
+                      entity_id: "{{ scene_2_entity }}"
+                else:
+                  - action: scene.turn_on
+                    target:
+                      entity_id: "{{ scene_3_entity }}"
+
+      - conditions:
+          - condition: trigger
+            id: brighter
+        sequence:
+          - action: light.turn_on
+            target: !input target_light
+            data:
+              brightness_step_pct: "{{ brightness_step_value | int }}"
+
+      - conditions:
+          - condition: trigger
+            id: darker
+        sequence:
+          - action: light.turn_on
+            target: !input target_light
+            data:
+              brightness_step_pct: "{{ (brightness_step_value | int) * -1 }}"
+
+      - conditions:
+          - condition: trigger
+            id: off_press
+        sequence:
+          - action: scene.turn_on
+            target:
+              entity_id: "{{ off_scene_entity }}"
