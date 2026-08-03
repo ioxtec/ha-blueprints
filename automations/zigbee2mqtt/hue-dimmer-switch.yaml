@@ -1,9 +1,9 @@
 blueprint:
-  name: Hue Dimmer Multi-Scene Controller
+  name: Hue Dimmer Switch
   description: >
     Version: 1.1.0
 
-    Control scenes and light brightness with a Philips Hue Dimmer Switch
+    Controls scenes and light brightness with a Philips Hue Dimmer Switch
     connected through Zigbee2MQTT.
 
     ON button:
@@ -19,10 +19,11 @@ blueprint:
     - Press decreases brightness once.
     - Hold continuously decreases brightness.
 
-    OFF activates the selected Off Scene.
+    OFF button:
+    - Press activates the selected Off Scene.
   domain: automation
   author: Marcin Ryzko
-  source_url: https://github.com/hoxim/ha-blueprints/blob/main/automations/zigbee2mqtt/hue-switch-dimmer.yaml
+  source_url: https://github.com/hoxim/ha-blueprints/blob/main/automations/zigbee2mqtt/hue-dimmer-switch.yaml
 
   input:
     hue_switch:
@@ -156,6 +157,7 @@ actions:
       - conditions:
           - condition: trigger
             id: on_press
+
         sequence:
           - wait_for_trigger:
               - trigger: device
@@ -170,10 +172,12 @@ actions:
           - if:
               - condition: template
                 value_template: "{{ not wait.completed }}"
+
             then:
               - action: scene.turn_on
                 target:
                   entity_id: "{{ scene_1_entity }}"
+
             else:
               - wait_for_trigger:
                   - trigger: device
@@ -188,10 +192,12 @@ actions:
               - if:
                   - condition: template
                     value_template: "{{ not wait.completed }}"
+
                 then:
                   - action: scene.turn_on
                     target:
                       entity_id: "{{ scene_2_entity }}"
+
                 else:
                   - action: scene.turn_on
                     target:
@@ -200,6 +206,7 @@ actions:
       - conditions:
           - condition: trigger
             id: brighter
+
         sequence:
           - action: light.turn_on
             target: !input target_light
@@ -209,6 +216,7 @@ actions:
       - conditions:
           - condition: trigger
             id: darker
+
         sequence:
           - action: light.turn_on
             target: !input target_light
@@ -218,6 +226,7 @@ actions:
       - conditions:
           - condition: trigger
             id: off_press
+
         sequence:
           - action: scene.turn_on
             target:
