@@ -1,23 +1,20 @@
 blueprint:
   name: Presence Sensor
   description: >
-    Version: 1.0.0
+    Version: 1.1.0
 
-    Controls room lighting using a presence sensor and optional
-    illuminance-based daytime behavior.
+    Controls room lighting using a presence sensor, sun position,
+    and daytime illuminance.
 
-    When presence is detected:
-    - If the monitored light is already on, nothing is changed.
-    - During configured night hours, the Night Scene is activated.
-    - During daytime, the Day Scene is activated only when illuminance
-      is below the configured threshold.
+    Lighting behavior:
+    - From one hour before sunset until one hour after sunrise,
+      presence always activates the Night Scene.
+    - During daytime, presence activates the Day Scene only when
+      illuminance is below the configured threshold.
+    - After presence remains cleared for the configured duration,
+      the Off Scene is activated.
 
-    After the automation activates a scene, it waits until presence has
-    remained cleared for the configured duration and then activates
-    the Off Scene.
-
-    Manual color, brightness, or scene changes made while presence remains
-    detected are preserved and are not replaced by the default scene.
+    Illuminance is only evaluated during daytime.
   domain: automation
   author: Marcin Ryzko
   source_url: https://github.com/hoxim/ha-blueprints/blob/main/automations/zigbee2mqtt/presence-sensor.yaml
@@ -33,16 +30,6 @@ blueprint:
             - occupancy
             - presence
             - motion
-
-    monitored_light:
-      name: Monitored light
-      description: >
-        Light entity used to determine whether the room lighting is
-        already on. A Home Assistant light group containing all lights
-        controlled by the scenes is recommended.
-      selector:
-        entity:
-          domain: light
 
     illuminance_sensor:
       name: Illuminance sensor
@@ -61,7 +48,9 @@ blueprint:
 
     night_scene:
       name: Night Scene
-      description: Scene activated during configured night hours.
+      description: >
+        Scene activated from one hour before sunset until one hour
+        after sunrise.
       selector:
         entity:
           domain: scene
@@ -72,20 +61,6 @@ blueprint:
       selector:
         entity:
           domain: scene
-
-    day_start:
-      name: Day starts at
-      description: Start of daytime lighting behavior.
-      default: "05:00:00"
-      selector:
-        time:
-
-    night_start:
-      name: Night starts at
-      description: Start of nighttime lighting behavior.
-      default: "22:00:00"
-      selector:
-        time:
 
     illuminance_threshold:
       name: Day illuminance threshold
@@ -111,56 +86,69 @@ blueprint:
       selector:
         duration:
 
-mode: single
+mode: restart
 max_exceeded: silent
 
 triggers:
   - trigger: state
     entity_id: !input presence_sensor
     to: "on"
+    id: presence_detected
 
-conditions:
-  - condition: state
-    entity_id: !input monitored_light
-    state: "off"
+  - trigger: state
+    entity_id: !input presence_sensor
+    to: "off"
+    id: presence_cleared
+
+conditions: []
 
 actions:
   - choose:
       - conditions:
-          - condition: time
-            after: !input night_start
-            before: !input day_start
+          - condition: trigger
+            id: presence_detected
 
         sequence:
-          - action: scene.turn_on
-            target:
-              entity_id: !input night_scene
+          - choose:
+              - conditions:
+                  - condition: sun
+                    after: sunset
+                    after_offset: "-01:00:00"
 
-          - wait_for_trigger:
-              - trigger: state
-                entity_id: !input presence_sensor
-                to: "off"
-                for: !input off_delay
+                sequence:
+                  - action: scene.turn_on
+                    target:
+                      entity_id: !input night_scene
 
-          - action: scene.turn_on
-            target:
-              entity_id: !input off_scene
+              - conditions:
+                  - condition: sun
+                    before: sunrise
+                    before_offset: "01:00:00"
+
+                sequence:
+                  - action: scene.turn_on
+                    target:
+                      entity_id: !input night_scene
+
+            default:
+              - condition: numeric_state
+                entity_id: !input illuminance_sensor
+                below: !input illuminance_threshold
+
+              - action: scene.turn_on
+                target:
+                  entity_id: !input day_scene
 
       - conditions:
-          - condition: numeric_state
-            entity_id: !input illuminance_sensor
-            below: !input illuminance_threshold
+          - condition: trigger
+            id: presence_cleared
 
         sequence:
-          - action: scene.turn_on
-            target:
-              entity_id: !input day_scene
+          - delay: !input off_delay
 
-          - wait_for_trigger:
-              - trigger: state
-                entity_id: !input presence_sensor
-                to: "off"
-                for: !input off_delay
+          - condition: state
+            entity_id: !input presence_sensor
+            state: "off"
 
           - action: scene.turn_on
             target:
