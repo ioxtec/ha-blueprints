@@ -1,21 +1,21 @@
 blueprint:
   name: Presence Sensor
   description: >
-    Version: 1.1.0
+    Version: 1.2.0
 
-    Controls room lighting using a presence sensor and illuminance.
+    Controls room lighting using a presence sensor and optional illuminance checks.
 
     Lighting behavior:
 
     - During configured night hours the Night Scene is always activated.
-    - Outside night hours, the Bright Scene is activated only when
-      illuminance is below the configured threshold.
+    - Outside night hours, the Bright Scene is activated when
+      illuminance is below the threshold or the check is disabled.
     - After presence remains cleared for the configured duration,
       the Off Scene is activated.
 
   domain: automation
   author: Marcin Ryzko
-  source_url: https://github.com/hoxim/ha-blueprints/blob/main/automations/zigbee2mqtt/presence-sensor.yaml
+  source_url: https://github.com/ioxtec/ha-blueprints/blob/main/automations/zigbee2mqtt/presence-sensor.yaml
 
   input:
     presence_sensor:
@@ -40,8 +40,8 @@ blueprint:
     bright_scene:
       name: Bright Scene
       description: >
-        Scene activated outside night hours when illuminance
-        is below the configured threshold.
+        Scene activated outside night hours when the room is dark
+        or Ignore Illuminance Threshold is enabled.
       selector:
         entity:
           domain: scene
@@ -72,11 +72,20 @@ blueprint:
       selector:
         time:
 
+    ignore_illuminance_threshold:
+      name: Ignore Illuminance Threshold
+      description: >
+        Always activate the Bright Scene on presence outside night hours,
+        regardless of the light level. Useful for rooms without windows.
+      default: false
+      selector:
+        boolean:
+
     illuminance_threshold:
       name: Illuminance Threshold
       description: >
         Bright Scene is activated only when illuminance
-        is below this value.
+        is below this value. Ignored when Ignore Illuminance Threshold is on.
       default: 300
       selector:
         number:
@@ -98,6 +107,9 @@ blueprint:
 
 mode: restart
 max_exceeded: silent
+
+variables:
+  ignore_illuminance_threshold: !input ignore_illuminance_threshold
 
 triggers:
   - trigger: state
@@ -132,9 +144,13 @@ actions:
           - condition: trigger
             id: presence_detected
 
-          - condition: numeric_state
-            entity_id: !input illuminance_sensor
-            below: !input illuminance_threshold
+          - condition: or
+            conditions:
+              - condition: template
+                value_template: "{{ ignore_illuminance_threshold }}"
+              - condition: numeric_state
+                entity_id: !input illuminance_sensor
+                below: !input illuminance_threshold
 
         sequence:
           - action: scene.turn_on
