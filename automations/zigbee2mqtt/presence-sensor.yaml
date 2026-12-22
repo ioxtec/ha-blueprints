@@ -1,17 +1,12 @@
 blueprint:
   name: Presence Sensor
-  description: >
-    Version: 1.2.0
+  description: |
+    Version: 1.3.0
 
-    Controls room lighting using a presence sensor and optional illuminance checks.
-
-    Lighting behavior:
-
-    - During configured night hours the Night Scene is always activated.
-    - Outside night hours, the Bright Scene is activated when
-      illuminance is below the threshold or the check is disabled.
-    - After presence remains cleared for the configured duration,
-      the Off Scene is activated.
+    - The first occupied zone activates the night scene during night hours.
+    - Otherwise, the bright scene depends on the optional lux check.
+    - All zones must be clear for the full delay before lights turn off.
+    - Optional helpers protect lighting set by hand. Use separate toggles per room.
 
   domain: automation
   author: Marcin Ryzko
@@ -29,19 +24,19 @@ blueprint:
             - presence
             - motion
 
-    illuminance_sensor:
-      name: Illuminance Sensor
-      description: Sensor reporting the current illuminance level.
+    additional_sensors:
+      name: Additional presence sensors
+      description: Leave empty for a single sensor. Do not repeat the primary sensor.
+      default: []
       selector:
         entity:
-          domain: sensor
-          device_class: illuminance
+          domain: binary_sensor
+          multiple: true
 
     bright_scene:
       name: Bright Scene
       description: >
-        Scene activated outside night hours when the room is dark
-        or Ignore Illuminance Threshold is enabled.
+        Scene activated outside night hours when the lux check passes or is disabled.
       selector:
         entity:
           domain: scene
@@ -81,19 +76,48 @@ blueprint:
       selector:
         boolean:
 
-    illuminance_threshold:
-      name: Illuminance Threshold
-      description: >
-        Bright Scene is activated only when illuminance
-        is below this value. Ignored when Ignore Illuminance Threshold is on.
-      default: 300
-      selector:
-        number:
-          min: 0
-          max: 2000
-          step: 10
-          unit_of_measurement: lx
-          mode: slider
+    lux_settings:
+      name: Illuminance settings
+      description: These settings are ignored when the lux check is disabled.
+      collapsed: true
+      input:
+        illuminance_sensor:
+          name: Illuminance Sensor
+          description: Leave empty to activate the Bright Scene regardless of lux.
+          default: ""
+          selector:
+            entity: {domain: sensor, device_class: illuminance}
+
+        illuminance_threshold:
+          name: Illuminance Threshold
+          description: >
+            Bright Scene is activated only when illuminance
+            is below this value. Ignored when Ignore Illuminance Threshold is on.
+          default: 300
+          selector:
+            number:
+              min: 0
+              max: 2000
+              step: 10
+              unit_of_measurement: lx
+              mode: slider
+
+        lux_fallback:
+          name: When illuminance is unavailable
+          default: skip
+          selector:
+            select:
+              options:
+                - {label: Skip bright scene, value: skip}
+                - {label: Activate bright scene, value: activate}
+                - {label: Use recent reading, value: recent}
+
+        recent_lux:
+          name: Last valid lux sensor
+          description: Optional trigger-based sensor from README. Readings expire after five minutes.
+          default: ""
+          selector:
+            entity: {domain: sensor}
 
     off_delay:
       name: Off Delay
@@ -105,69 +129,156 @@ blueprint:
       selector:
         duration:
 
+    timing:
+      name: Night delay and scene transitions
+      collapsed: true
+      input:
+        separate_night_delay:
+          name: Use a separate night delay
+          default: false
+          selector:
+            boolean:
+        night_off_delay:
+          name: Night off delay
+          default: {seconds: 20}
+          selector:
+            duration:
+        on_transition:
+          name: Turn on transition
+          description: Zero keeps the scene default. Requires compatible lights.
+          default: 0
+          selector:
+            number: {min: 0, max: 30, step: 0.5, unit_of_measurement: s}
+        off_transition:
+          name: Turn off transition
+          description: Zero keeps the scene default. Requires compatible lights.
+          default: 0
+          selector:
+            number: {min: 0, max: 30, step: 0.5, unit_of_measurement: s}
+
+    manual_control:
+      name: Manual lighting
+      collapsed: true
+      input:
+        preserve_light:
+          name: Preserve current lighting
+          description: Select a light or group to skip scene activation while it is on.
+          default: ""
+          selector:
+            entity: {domain: light}
+        auto_owned:
+          name: Only turn off automatically activated lights
+          description: Select a dedicated toggle. Also select the light above to detect existing lighting.
+          default: ""
+          selector:
+            entity: {domain: input_boolean}
+        manual_override:
+          name: Manual override
+          description: Share a different toggle with Hue Dimmer. Blocks automatic activation until the vacancy delay expires. Normal switch-off rules still apply.
+          default: ""
+          selector:
+            entity: {domain: input_boolean}
+
 mode: restart
 max_exceeded: silent
 
 variables:
-  ignore_illuminance_threshold: !input ignore_illuminance_threshold
+  primary: !input presence_sensor
+  extra: !input additional_sensors
+  zones: "{{ [primary] + extra }}"
+  bypass: !input ignore_illuminance_threshold
+  lux: !input illuminance_sensor
+  threshold: !input illuminance_threshold
+  fallback: !input lux_fallback
+  recent: !input recent_lux
+  preserve: !input preserve_light
+  owner: !input auto_owned
+  override: !input manual_override
+  separate_delay: !input separate_night_delay
+  fade_in: !input on_transition
+  fade_out: !input off_transition
+  bright: !input bright_scene
+  night: !input night_scene
 
 triggers:
   - trigger: state
     entity_id: !input presence_sensor
-    to: "on"
-    id: presence_detected
-
+    to: ["on", "off"]
   - trigger: state
-    entity_id: !input presence_sensor
-    to: "off"
-    id: presence_cleared
-
-conditions: []
+    entity_id: !input additional_sensors
+    to: ["on", "off"]
 
 actions:
-  - choose:
+  - condition: template
+    value_template: "{{ trigger is defined and trigger.to_state is defined and trigger.to_state is not none }}"
+  - variables:
+      detected: "{{ trigger.to_state.state == 'on' }}"
+      night_hours: false
+  - if:
+      - condition: time
+        after: !input night_start
+        before: !input night_end
+    then:
+      - variables:
+          night_hours: true
 
-      - conditions:
-          - condition: trigger
-            id: presence_detected
-
-          - condition: time
-            after: !input night_start
-            before: !input night_end
-
-        sequence:
-          - action: scene.turn_on
+  - if: "{{ detected }}"
+    then:
+      - condition: template
+        value_template: >-
+          {# Resolve simultaneous detections in the order the zones became occupied. #}
+          {% set first = namespace(zone=trigger.entity_id) %}
+          {% for zone in zones if is_state(zone, 'on') %}
+            {% if states[zone].last_changed < states[first.zone].last_changed %}
+              {% set first.zone = zone %}
+            {% endif %}
+          {% endfor %}
+          {{ first.zone == trigger.entity_id
+             and (not override or is_state(override, 'off'))
+             and (not preserve or is_state(preserve, 'off')) }}
+      - condition: template
+        value_template: >-
+          {% if night_hours or bypass or not lux %}
+            {{ true }}
+          {% elif is_number(states(lux)) %}
+            {{ states(lux) | float < threshold }}
+          {% elif fallback == 'recent' and recent and is_number(states(recent)) %}
+            {{ 0 <= as_timestamp(now()) - as_timestamp(state_attr(recent, 'sampled_at'), 0) <= 300
+               and states(recent) | float < threshold }}
+          {% else %}
+            {{ fallback == 'activate' }}
+          {% endif %}
+      - action: scene.turn_on
+        target:
+          entity_id: "{{ night if night_hours else bright }}"
+        data: "{{ dict(transition=fade_in) if fade_in else dict() }}"
+      - if: "{{ owner != '' }}"
+        then:
+          - action: input_boolean.turn_on
             target:
-              entity_id: !input night_scene
-
-      - conditions:
-          - condition: trigger
-            id: presence_detected
-
-          - condition: or
-            conditions:
-              - condition: template
-                value_template: "{{ ignore_illuminance_threshold }}"
-              - condition: numeric_state
-                entity_id: !input illuminance_sensor
-                below: !input illuminance_threshold
-
-        sequence:
-          - action: scene.turn_on
-            target:
-              entity_id: !input bright_scene
-
-      - conditions:
-          - condition: trigger
-            id: presence_cleared
-
-        sequence:
+              entity_id: "{{ owner }}"
+    else:
+      - condition: template
+        value_template: &all_clear "{{ zones | reject('is_state', 'off') | list | count == 0 }}"
+      - if: "{{ separate_delay and night_hours }}"
+        then:
+          - delay: !input night_off_delay
+        else:
           - delay: !input off_delay
-
-          - condition: state
-            entity_id: !input presence_sensor
-            state: "off"
-
+      - condition: template
+        value_template: *all_clear
+      - if: >-
+          {{ not owner or is_state(owner, 'on') }}
+        then:
           - action: scene.turn_on
             target:
               entity_id: !input off_scene
+            data: "{{ dict(transition=fade_out) if fade_out else dict() }}"
+      - repeat:
+          for_each: "{{ [owner, override] | reject('eq', '') | list }}"
+          sequence:
+            - if: "{{ is_state(repeat.item, 'on') }}"
+              then:
+                - action: input_boolean.turn_off
+                  target:
+                    entity_id: "{{ repeat.item }}"

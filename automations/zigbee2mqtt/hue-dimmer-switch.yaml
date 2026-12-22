@@ -1,29 +1,16 @@
 blueprint:
   name: Hue Dimmer Switch
-  description: >
-    Version: 1.1.0
+  description: |
+    Version: 1.2.0
 
-    Controls scenes and light brightness with a Philips Hue Dimmer Switch
-    connected through Zigbee2MQTT.
+    - ON selects scene 1, 2 or 3 by click count.
+    - OFF cancels a pending ON and activates the off scene.
+    - UP and DOWN cancel pending clicks and adjust brightness.
+    - Optional hold actions require matching Zigbee2MQTT events.
 
-    ON button:
-    - Single press activates Scene 1.
-    - Double press activates Scene 2.
-    - Triple press activates Scene 3.
-
-    UP button:
-    - Press increases brightness once.
-    - Hold continuously increases brightness.
-
-    DOWN button:
-    - Press decreases brightness once.
-    - Hold continuously decreases brightness.
-
-    OFF button:
-    - Press activates the selected Off Scene.
   domain: automation
   author: Marcin Ryzko
-  source_url: https://github.com/hoxim/ha-blueprints/blob/main/automations/zigbee2mqtt/hue-dimmer-switch.yaml
+  source_url: https://github.com/ioxtec/ha-blueprints/blob/main/automations/zigbee2mqtt/hue-dimmer-switch.yaml
 
   input:
     hue_switch:
@@ -74,9 +61,7 @@ blueprint:
 
     brightness_step:
       name: Brightness step
-      description: >
-        Brightness percentage applied for each UP, DOWN, UP HOLD,
-        or DOWN HOLD event.
+      description: Percentage per press and, by default, per hold event.
       default: 10
       selector:
         number:
@@ -87,7 +72,7 @@ blueprint:
 
     multi_click_timeout:
       name: Multi-click timeout
-      description: Maximum time between consecutive ON presses.
+      description: Maximum gap between ON presses. Try 300 ms for a faster response.
       default: 450
       selector:
         number:
@@ -96,138 +81,231 @@ blueprint:
           step: 50
           unit_of_measurement: ms
 
+    hold_step:
+      name: Hold brightness step
+      description: Zero uses the regular brightness step.
+      default: 0
+      selector:
+        number: {min: 0, max: 50, step: 1, unit_of_measurement: "%"}
+
+    minimum_brightness:
+      name: Minimum brightness
+      description: >
+        Zero keeps the standard dimming behavior. For a floor, select
+        individual light entities or a light group as the light target.
+        Area and device targets use standard dimming.
+      default: 0
+      selector:
+        number: {min: 0, max: 100, step: 1, unit_of_measurement: "%"}
+
+    manual_override:
+      name: Manual override
+      description: Optional room toggle shared with Presence Sensor. Set on any button press.
+      default: ""
+      selector:
+        entity: {domain: input_boolean}
+
+    hold_actions:
+      name: Optional hold actions
+      collapsed: true
+      input:
+        enable_on_hold:
+          name: Enable ON hold action
+          default: false
+          selector:
+            boolean:
+        on_hold_action:
+          name: ON hold
+          description: Replaces a single press. Requires on_hold and on_press_release events.
+          default: []
+          selector:
+            action:
+        enable_off_hold:
+          name: Enable OFF hold action
+          default: false
+          selector:
+            boolean:
+        off_hold_action:
+          name: OFF hold
+          description: Runs after the regular OFF scene on the first off_hold event.
+          default: []
+          selector:
+            action:
+
+# A single click collector consumes other buttons during each wait.
 mode: single
 max_exceeded: silent
 
 triggers:
-  - trigger: device
+  - &on_press
+    trigger: device
     domain: mqtt
     device_id: !input hue_switch
     type: action
     subtype: on_press
     id: on_press
-
-  - trigger: device
+  - &off_press
+    trigger: device
     domain: mqtt
     device_id: !input hue_switch
     type: action
     subtype: off_press
     id: off_press
-
-  - trigger: device
+  - &up_press
+    trigger: device
     domain: mqtt
     device_id: !input hue_switch
     type: action
     subtype: up_press
-    id: brighter
-
-  - trigger: device
-    domain: mqtt
-    device_id: !input hue_switch
-    type: action
-    subtype: up_hold
-    id: brighter
-
-  - trigger: device
+    id: up_press
+  - &down_press
+    trigger: device
     domain: mqtt
     device_id: !input hue_switch
     type: action
     subtype: down_press
-    id: darker
-
-  - trigger: device
+    id: down_press
+  - &up_hold
+    trigger: device
+    domain: mqtt
+    device_id: !input hue_switch
+    type: action
+    subtype: up_hold
+    id: up_hold
+  - &down_hold
+    trigger: device
     domain: mqtt
     device_id: !input hue_switch
     type: action
     subtype: down_hold
-    id: darker
-
-conditions: []
+    id: down_hold
 
 actions:
+  - condition: template
+    value_template: "{{ trigger is defined and trigger.id is defined }}"
   - variables:
-      scene_1_entity: !input scene_1
-      scene_2_entity: !input scene_2
-      scene_3_entity: !input scene_3
-      off_scene_entity: !input off_scene
-      brightness_step_value: !input brightness_step
-      multi_click_timeout_value: !input multi_click_timeout
+      button: "{{ trigger.id }}"
+      clicks: 1
+      timeout_ms: !input multi_click_timeout
+      scenes:
+        - !input scene_1
+        - !input scene_2
+        - !input scene_3
+      override: !input manual_override
+      step: !input brightness_step
+      hold_step: !input hold_step
+      minimum: !input minimum_brightness
+      lights: !input target_light
+      on_hold_enabled: !input enable_on_hold
+      off_hold_enabled: !input enable_off_hold
 
-  - choose:
-      - conditions:
-          - condition: trigger
-            id: on_press
-
-        sequence:
+  - if: "{{ button == 'on_press' }}"
+    then:
+      - if: "{{ on_hold_enabled }}"
+        then:
           - wait_for_trigger:
+              - *off_press
+              - *up_press
+              - *down_press
+              - *up_hold
+              - *down_hold
+              - *on_press
               - trigger: device
                 domain: mqtt
                 device_id: !input hue_switch
                 type: action
-                subtype: on_press
-            timeout:
-              milliseconds: "{{ multi_click_timeout_value | int }}"
-            continue_on_timeout: true
-
-          - if:
-              - condition: template
-                value_template: "{{ not wait.completed }}"
-
+                subtype: on_hold
+                id: on_hold
+              - trigger: device
+                domain: mqtt
+                device_id: !input hue_switch
+                type: action
+                subtype: on_press_release
+                id: released
+            timeout: {milliseconds: 900}
+          - variables:
+              button: "{{ wait.trigger.id if wait.completed else 'released' }}"
+              clicks: "{{ 2 if button == 'on_press' else 1 }}"
+          - if: "{{ button == 'released' }}"
             then:
-              - action: scene.turn_on
-                target:
-                  entity_id: "{{ scene_1_entity }}"
+              - variables:
+                  button: on_press
+      - repeat:
+          while: "{{ button == 'on_press' and clicks < 3 }}"
+          sequence:
+            - wait_for_trigger: [*on_press, *off_press, *up_press, *down_press, *up_hold, *down_hold]
+              timeout:
+                milliseconds: "{{ timeout_ms | int }}"
+            - variables:
+                button: "{{ wait.trigger.id if wait.completed else 'scene' }}"
+                clicks: "{{ clicks + 1 if button == 'on_press' else clicks }}"
 
-            else:
+  - if: "{{ override and is_state(override, 'off') }}"
+    then:
+      - action: input_boolean.turn_on
+        continue_on_error: true
+        target:
+          entity_id: "{{ override }}"
+
+  - choose:
+      - conditions: "{{ button == 'off_press' }}"
+        sequence:
+          - action: scene.turn_on
+            target:
+              entity_id: !input off_scene
+          - if: "{{ off_hold_enabled }}"
+            then:
               - wait_for_trigger:
                   - trigger: device
                     domain: mqtt
                     device_id: !input hue_switch
                     type: action
-                    subtype: on_press
-                timeout:
-                  milliseconds: "{{ multi_click_timeout_value | int }}"
-                continue_on_timeout: true
+                    subtype: off_hold
+                    id: off_hold
+                  - trigger: device
+                    domain: mqtt
+                    device_id: !input hue_switch
+                    type: action
+                    subtype: off_press_release
+                    id: released
+                timeout: {milliseconds: 900}
+              - if: "{{ wait.completed and wait.trigger.id == 'off_hold' }}"
+                then: !input off_hold_action
 
-              - if:
-                  - condition: template
-                    value_template: "{{ not wait.completed }}"
+      - conditions: "{{ button == 'on_hold' }}"
+        sequence: !input on_hold_action
 
-                then:
-                  - action: scene.turn_on
-                    target:
-                      entity_id: "{{ scene_2_entity }}"
-
-                else:
-                  - action: scene.turn_on
-                    target:
-                      entity_id: "{{ scene_3_entity }}"
-
-      - conditions:
-          - condition: trigger
-            id: brighter
-
-        sequence:
-          - action: light.turn_on
-            target: !input target_light
-            data:
-              brightness_step_pct: "{{ brightness_step_value | int }}"
-
-      - conditions:
-          - condition: trigger
-            id: darker
-
-        sequence:
-          - action: light.turn_on
-            target: !input target_light
-            data:
-              brightness_step_pct: "{{ (brightness_step_value | int) * -1 }}"
-
-      - conditions:
-          - condition: trigger
-            id: off_press
-
+      - conditions: "{{ button in ['scene', 'on_press'] }}"
         sequence:
           - action: scene.turn_on
             target:
-              entity_id: "{{ off_scene_entity }}"
+              entity_id: "{{ scenes[clicks - 1] }}"
+
+      - conditions: "{{ button in ['up_press', 'down_press', 'up_hold', 'down_hold'] }}"
+        sequence:
+          - variables:
+              amount: "{{ hold_step if hold_step and button.endswith('_hold') else step }}"
+              change: "{{ amount if button.startswith('up') else -amount }}"
+          - if: >-
+              {{ minimum and change < 0 and lights.keys() | list == ['entity_id'] }}
+            then:
+              - repeat:
+                  for_each: "{{ [lights.entity_id] if lights.entity_id is string else lights.entity_id }}"
+                  sequence:
+                    - if: "{{ is_state(repeat.item, 'on') and is_number(state_attr(repeat.item, 'brightness')) }}"
+                      then:
+                        - variables:
+                            current: "{{ state_attr(repeat.item, 'brightness') | int }}"
+                            limit: "{{ (minimum * 255 / 100) | round(0, 'ceil') | int }}"
+                        - if: "{{ current > limit }}"
+                          then:
+                            - action: light.turn_on
+                              target:
+                                entity_id: "{{ repeat.item }}"
+                              data:
+                                brightness: "{{ [limit, current + (change * 255 / 100) | round | int] | max }}"
+            else:
+              - action: light.turn_on
+                target: !input target_light
+                data:
+                  brightness_step_pct: "{{ change }}"
