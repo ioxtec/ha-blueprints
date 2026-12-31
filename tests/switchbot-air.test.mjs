@@ -55,8 +55,22 @@ test("routes controls and fetches just one 24-hour series", async () => {
     await card.send(mode);
     assert.deepEqual(calls.pop(),["fan","set_preset_mode","fan.test",mode]);
   }
-  for (const id of ["power","light","charging","lock"]) {
+  for (const id of ["power","light"]) {
     await card.send(id);
     assert.deepEqual(calls.pop(),[card.ids[id].split(".")[0],"toggle",card.ids[id],undefined]);
   }
+});
+
+test("brightness uses the configured lamp, including off at zero", async () => {
+  const card = new SwitchBotAir();
+  card.ids = {light:"light.test"};
+  card.el = () => ({});
+  const calls = [];
+  card._hass = {callService:(domain,service,data) => calls.push([domain,service,data.entity_id,data.brightness_pct])};
+  await card.send("brightness",37);
+  await card.send("brightness",0);
+  assert.deepEqual(calls, [
+    ["light","turn_on","light.test",37],
+    ["light","turn_off","light.test",undefined],
+  ]);
 });

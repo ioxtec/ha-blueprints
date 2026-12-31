@@ -83,7 +83,16 @@ const css = `
   .stats b { display:block; font-size:18px; color:white; margin-top:2px; font-weight:550 }
   .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; margin-top:10px; font-size:12px }
   .grid ha-icon { --mdc-icon-size:20px }
-  #extras button { flex-direction:column; padding:9px 0; background-color:transparent }
+  .lamp { display:flex; align-items:center; gap:12px; margin-top:16px; padding:10px;
+    background:#06132150; border:1px solid #ffffff13; border-radius:20px }
+  .lamp button { flex:none; width:44px; min-height:44px; border-radius:50% }
+  #light[aria-pressed=true] { color:var(--bulb); background:#ffffff12; box-shadow:inset 0 0 0 1px currentColor }
+  .level { flex:1; min-width:0 }
+  #details { width:100%; min-height:26px; border-radius:0; justify-content:space-between; background:none; font-size:13px }
+  #percent { color:#bfd2ec; font-size:12px }
+  #brightness { display:block; width:100%; height:27px; margin:0; cursor:pointer; accent-color:var(--bulb) }
+  #color { background:conic-gradient(#ff829b,#ffcf78,#a7ec88,#56e4df,#7ea4ff,#de8cff,#ff829b); padding:4px }
+  #color ha-icon { background:#152538; border-radius:50%; padding:8px; --mdc-icon-size:20px }
   footer { margin-top:13px; border-top:1px solid #ffffff19; padding-top:12px }
   footer b { color:white }
   [role=alert]:not(:empty) { margin-top:10px; color:#ffbcb9 }
@@ -102,8 +111,6 @@ class SwitchBotAir extends HTMLElement {
       power:config.entity, pm:config.pm25 || "sensor."+id+"_pm2_5",
       quality:config.quality || "sensor."+id+"_air_quality_level",
       filter:config.filter || "sensor."+id+"_filter_usage", light:config.light || "light."+id+"_swiatlo",
-      charging:config.charging || "switch."+id+"_wireless_charging",
-      lock:config.lock || "switch."+id+"_blokada_przed_dziecmi",
     };
     if (!/^sensor\.\w+$/.test(this.ids.pm)) throw new Error("Specify a PM2.5 sensor.");
     if (!this.shadowRoot) this.render();
@@ -123,23 +130,64 @@ class SwitchBotAir extends HTMLElement {
       <div id="history" role="button" tabindex="0" aria-label="Historia PM2.5">
         <div class="row">Ostatnie 24 godziny<small>PM2.5 · µg/m³</small></div><div id="plot">Wczytywanie…</div>
       </div>
-      <b>Tryb pracy</b><div class="grid" id="modes"></div><div class="grid" id="extras"></div>
+      <b>Tryb pracy</b><div class="grid" id="modes"></div>
+      <div class="lamp" id="lamp">
+        <button id="light" aria-label="Włącz lub wyłącz lampkę"><ha-icon icon="mdi:lamp"></ha-icon></button>
+        <div class="level">
+          <button id="details" aria-label="Ustawienia lampki">Lampka<span id="percent"></span></button>
+          <input type="range" id="brightness" min="0" max="100" aria-label="Jasność lampki">
+        </div>
+        <button id="color" aria-label="Kolor i jasność lampki"><ha-icon icon="mdi:palette-outline"></ha-icon></button>
+      </div>
       <footer>Czas pracy filtra<b id="filter"></b></footer><div role="alert" id="error"></div></ha-card>`;
     this.el("power").onclick = () => this.send("power");
-    for (const [id,[icon,label]] of Object.entries({...modes,light:["lamp","Lampka"],
-      charging:["cellphone-charging","Ładowanie Qi"],lock:["lock-outline","Blokada"]})) {
+    this.el("light").onclick = () => this.send("light");
+    this.el("color").onclick = this.el("details").onclick = () => this.moreInfo("light");
+    const slider = this.el("brightness");
+    slider.oninput = () => {
+      this.adjusting = true;
+      this.el("percent").textContent = slider.value + "%";
+    };
+    slider.onchange = async () => {
+      this.adjusting = false;
+      await this.send("brightness", Number(slider.value));
+    };
+    slider.onpointercancel = () => {
+      this.adjusting = false;
+      this.updateLamp(this.previous?.light);
+    };
+    for (const [id,[icon,label]] of Object.entries(modes)) {
       const button = document.createElement("button");
       button.id = id;
       button.innerHTML = `<ha-icon icon="mdi:${icon}"></ha-icon>${label}`;
       button.onclick = () => this.send(id);
-      this.el(id in modes ? "modes" : "extras").append(button);
+      this.el("modes").append(button);
     }
     const history = this.el("history");
-    history.onclick = () => this.dispatchEvent(new CustomEvent("hass-more-info",
-      {detail:{entityId:this.ids.pm},bubbles:true,composed:true}));
+    history.onclick = () => this.moreInfo("pm");
     history.onkeydown = e => {
       if (["Enter"," "].includes(e.key)) { e.preventDefault(); history.click(); }
     };
+  }
+
+  moreInfo(key) {
+    this.dispatchEvent(new CustomEvent("hass-more-info",
+      {detail:{entityId:this.ids[key]},bubbles:true,composed:true}));
+  }
+
+  updateLamp(light) {
+    const ready = ["on","off"].includes(light?.state);
+    const on = light?.state === "on";
+    const attrs = light?.attributes || {};
+    const rgb = on && attrs.rgb_color;
+    this.el("lamp").style.setProperty("--bulb", rgb ? "rgb("+rgb.join(",")+")" : "#ffd890");
+    const slider = this.el("brightness");
+    slider.disabled = !ready || attrs.supported_color_modes?.[0] === "onoff";
+    this.el("color").disabled = this.el("details").disabled = !light;
+    if (this.adjusting) return;
+    const value = on ? Math.round((attrs.brightness ?? 255) * 100 / 255) : 0;
+    slider.value = value;
+    this.el("percent").textContent = !ready ? "—" : on ? value+"%" : "Wył.";
   }
 
   connectedCallback() {
@@ -182,7 +230,8 @@ class SwitchBotAir extends HTMLElement {
     const on = fan?.state === "on";
     this.el("state").textContent = on ? "Włączony · "+(modes[preset]?.[1] || "Praca") :
       fan?.state === "off" ? "Wyłączony" : "Niedostępny";
-    for (const id of ["power","light","charging","lock",...Object.keys(modes)]) {
+    this.updateLamp(states.light);
+    for (const id of ["power","light",...Object.keys(modes)]) {
       const mode = id in modes;
       const entity = mode ? fan : states[id];
       const button = this.el(id);
@@ -192,16 +241,23 @@ class SwitchBotAir extends HTMLElement {
     this.refresh();
   }
 
-  async send(id) {
+  async send(id, percent) {
     this.el("error").textContent = "";
     try {
-      if (id in modes) {
+      if (id === "brightness") {
+        const entity_id = this.ids.light;
+        if (percent === 0) await this._hass.callService("light","turn_off",{entity_id});
+        else await this._hass.callService("light","turn_on",{entity_id,brightness_pct:percent});
+      } else if (id in modes) {
         await this._hass.callService("fan","set_preset_mode",{entity_id:this.ids.power,preset_mode:id});
       } else {
         const entity_id = this.ids[id];
         await this._hass.callService(entity_id.split(".")[0],"toggle",{entity_id});
       }
-    } catch { this.el("error").textContent = "Nie udało się zmienić ustawienia."; }
+    } catch {
+      if (id === "brightness") this.updateLamp(this.previous?.light);
+      this.el("error").textContent = "Nie udało się zmienić ustawienia.";
+    }
   }
 }
 
