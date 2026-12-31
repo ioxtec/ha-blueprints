@@ -1,4 +1,10 @@
-# Home Assistant lighting blueprints
+# Home Assistant blueprints and dashboard cards
+
+## Dashboard cards
+
+[Apple TV remote](cards/apple-tv/) is a standalone Lovelace card with directional navigation, selection, playback, volume and power controls. Install the JavaScript module once per Home Assistant instance. Each dashboard can target a different Apple TV.
+
+## Lighting blueprints
 
 Both blueprints use Home Assistant scenes. The dimmer also requires MQTT device actions from Zigbee2MQTT.
 
