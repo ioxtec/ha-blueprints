@@ -34,3 +34,31 @@ test("routes all buttons to configured entities without contacting a device", as
   assert.equal(card.buttons.select.disabled, true);
   assert.equal(card.buttons.power.disabled, false);
 });
+
+test("uses exact advertised sources after wake and never substitutes YouTube Music", async () => {
+  const calls = [];
+  const card = new Card();
+  const entity = "media_player.test";
+  card.config = { entity };
+  const player = { state: "off", attributes: {} };
+  card._hass = {
+    states: { [entity]: player },
+    callService(domain, service, data) {
+      calls.push([domain, service, data]);
+      if (service === "turn_on") {
+        player.state = "idle";
+        player.attributes.source_list = ["YouTube Music", "YouTube", "NETFLIX", "Amazon Prime Video", "TV"];
+      }
+    },
+  };
+  for (const [id, source] of Object.entries({
+    youtube: "YouTube", netflix: "NETFLIX", prime: "Amazon Prime Video", tv: "TV",
+  })) {
+    await card.launch(id);
+    assert.deepEqual(calls.pop(), ["media_player", "select_source", {entity_id:entity, source}]);
+  }
+  assert.deepEqual(calls, [["media_player", "turn_on", {entity_id:entity}]]);
+  player.attributes.source_list = ["YouTube Music"];
+  assert.match(await card.launch("youtube"), /Brak aplikacji/);
+  assert.equal(calls.length, 1);
+});
