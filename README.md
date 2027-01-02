@@ -1,4 +1,4 @@
-# Home Assistant lighting blueprints
+# Home Assistant blueprints and dashboard cards
 
 Both blueprints use Home Assistant scenes. The dimmer also requires MQTT device actions from Zigbee2MQTT.
 
@@ -60,3 +60,7 @@ python tests/test_blueprints.py
 ```
 
 Tests run Home Assistant's blueprint loader and script engine with simulated sensor states, MQTT events and service calls. They do not connect to a home or broker.
+
+## Dashboard cards
+
+[Household](cards/household/) displays compact person and zone summaries.
